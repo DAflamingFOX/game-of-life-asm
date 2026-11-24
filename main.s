@@ -2,7 +2,12 @@
 # Tell GCC we're using intel syntax
 .intel_syntax noprefix
 
-# Read-Only data for strings
+# Exit status codes.
+.equ EXIT_SUCCESS, 0
+.equ EXIT_INPUT_ERROR, 1
+.equ EXIT_ALLOC_ERROR, 2
+
+# Read-Only data for strings.
 .section .rodata
     intro:              .asciz  "Conway's Game of Life!"
     grid_size_prompt:   .asciz  "Grid size:"
@@ -12,69 +17,98 @@
     invalid_inp_msg:    .asciz  "Invalid input, please try again."
     alloc_err_msg:      .asciz  "Memory allocation failed."
     generation_header:  .asciz  "\nGeneration %d:"
-    alive_cell:         .asciz  "O"
-    dead_cell:          .asciz  "."
-    newline:            .asciz  "\n"
-    cell_fmt:           .asciz  "%s"
 
-# zero-initialized variables
+# Zero-initialized variables.
 .section .bss
+    grid:
+        .skip   8
+    next_grid:
+        .skip   8
     grid_size:
         .skip   4
     generations:
         .skip   4
     seed:
         .skip   4
-    grid:
-        .skip   8
-    next_grid:
-        .skip   8
 
 .section .text
 .global main
 
+# Program entry point
+#
+# Used Registers:
+# ebx   - generation iteration counter
+#       - exit status during cleanup
+# Returns:
+# eax   - zero on success, non-zero otherwise.
 main:
-    push rbp
     push rbx
-    sub rsp, 8
+    # Stack is already 16-byte aligned.
 
     # Print the intro
     lea rdi, [rip + intro]
     call puts
 
-    xor rax, rax
+    # Get variables from stdin.
     call .prompt_inputs
     test eax, eax
-    jnz .cleanup
+    jnz .main_cleanup
 
+    # Allocate memory for grids.
     call .alloc_grids
-    # Check return value
     test eax, eax
-    jnz .alloc_error
+    jnz .main_cleanup
 
+    # Fill grid with generation zero.
     call .prefill_grid
 
+    # Clear iteration counter.
     xor ebx, ebx
 
 .main_loop:
 
+    # Print the generation number & it's grid.
     lea rdi, [rip + generation_header]
     mov esi, ebx
-    xor rax, rax
+    xor eax, eax
     call printf
 
     call .print_grid
 
-    call .compute_generation
-
+    # Incremenet iteration count, compare it to desired generations
     inc ebx
     cmp ebx, DWORD PTR [rip + generations]
-    jne .main_loop
+    je .main_success # Exit successfully since the desired generations has been reached.
 
-    jmp .cleanup # Exit cleanly
+    # Not at desired generation count, compute another, and continue the loop.
+    call .compute_generation
+    jmp .main_loop
 
+.main_success:
+    mov eax, EXIT_SUCCESS # Return zero to show successful completion.
+
+.main_cleanup:
+    mov ebx, eax # Store the return value
+
+    # Free dynamically allocated memory
+    mov rdi, [rip + grid]
+    call free
+
+    mov rdi, [rip + next_grid]
+    call free
+
+    mov eax, ebx # Set the return value.
+
+    # Stack is already 16-byte aligned.
+    pop rbx
+    ret
+
+# Prompt and retrieve inputs from user.
+#
+# Returns:
+# eax   - Zero if successful, non-zero otherwise.
 .prompt_inputs:
-    push rbp
+    sub rsp, 8
 
     # Print grid size prompt
     lea rdi, [rip + grid_size_prompt]
@@ -83,17 +117,17 @@ main:
     # Read the grid size from stdin
     lea rdi, [rip + input_fmt]
     lea rsi, [rip + grid_size]
-    xor rax, rax
+    xor eax, eax
     call scanf
 
     # Check whether scanf successfully read one integer
-    cmp rax, 1
-    jne .input_error
+    cmp eax, 1
+    jne .prompt_inputs_err
 
     # Reject 0 or negative size
     mov eax, DWORD PTR [rip + grid_size]
     test eax, eax
-    jle .input_error
+    jle .prompt_inputs_err
 
     # Print generations prompt
     lea rdi, [rip + generations_prompt]
@@ -102,17 +136,17 @@ main:
     # Read generations from stdin
     lea rdi, [rip + input_fmt]
     lea rsi, [rip + generations]
-    xor rax, rax
+    xor eax, eax
     call scanf
 
     # Check whether scanf successfully read one integer
-    cmp rax, 1
-    jne .input_error
+    cmp eax, 1
+    jne .prompt_inputs_err
 
     # Reject 0 or negative generations
     mov eax, DWORD PTR [rip + generations]
     test eax, eax
-    jle .input_error
+    jle .prompt_inputs_err
 
     # Print seed prompt
     lea rdi, [rip + seed_prompt]
@@ -121,130 +155,94 @@ main:
     # Read seed from stdin
     lea rdi, [rip + input_fmt]
     lea rsi, [rip + seed]
-    xor rax, rax
+    xor eax, eax
     call scanf
 
     # Check whether scanf successfully read one integer
-    cmp rax, 1
-    jne .input_error
+    cmp eax, 1
+    jne .prompt_inputs_err
 
     # Make sure seed isn't 0
     mov eax, DWORD PTR [rip + seed]
     test eax, eax
-    jz .input_error
+    jz .prompt_inputs_err
 
-    pop rbp
-    xor rax, rax
-    ret
+    xor eax, eax # Return zero for good for successful inputs.
+    jmp .prompt_inputs_done
 
-.alloc_grids:
-
-    push rbx # Save rbx since it's callee-saved
-
-    mov eax, DWORD PTR [rip + grid_size] # Retreive grid_size from memory
-    mul rax # multiply rax by itself since we're using a square grid
-    mov rcx, rax # Copy the value to rcx
-    shr rax, 3 # Divide by 8
-    and rcx, 7 # Check rcx for a remainder
-    jz .grid_size_ready # There was no remainder
-    inc rax # Round up because of a remainder
-
-.grid_size_ready:
-
-    mov rbx, rax # Store allocated byte count
-
-    # calloc grid
-    # calloc(num_bytes, 1)
-    mov rdi, rbx
-    mov rsi, 1
-    call calloc
-
-    # Check allocation was successful
-    test rax, rax
-    jz .alloc_failed
-
-    # Store pointer to allocation
-    mov [rip + grid], rax
-
-    # calloc next_grid
-    # calloc(num_bytes, 1)
-    mov rdi, rbx
-    mov rsi, 1
-    call calloc
-
-    # Check allocation was successful
-    test rax, rax
-    jz .alloc_failed
-
-    # Store pointer to allocation
-    mov [rip + next_grid], rax
-
-    # return 0 since both allocations succeeded.
-    xor rax, rax
-    jmp .alloc_done
-
-.alloc_failed:
-
-    # Free any allocation that succeded
-    mov rdi, [rip + grid]
-    call free
-
-    mov rdi, [rip + next_grid]
-    call free
-
-    # Clear pointers
-    mov QWORD PTR [rip + grid], 0
-    mov QWORD PTR [rip + next_grid], 0
-
-    mov eax, 1
-
-.alloc_done:
-    # Restore rbx
-    pop rbx
-    ret
-
-.cleanup:
-
-    # Free dynamically allocated memory
-
-    # free grid
-    mov rdi, [rip + grid]
-    call free
-
-    # free next_grid
-    mov rdi, [rip + next_grid]
-    call free
-
-    xor eax, eax
-    add rsp, 8
-    pop rbx
-    pop rbp
-    ret
-
-.alloc_error:
-    lea rdi, [rip + alloc_err_msg]
-    call puts
-
-    mov eax, 1
-
-    add rsp, 8
-    pop rbx
-    pop rbp
-    ret
-
-.input_error:
-
+.prompt_inputs_err:
+    # Print error message.
     lea rdi, [rip + invalid_inp_msg]
     call puts
 
-    mov eax, 1
-    pop rbp
+    mov eax, EXIT_INPUT_ERROR # Return non-zero for unsuccessful inputs.
+
+.prompt_inputs_done:
+    add rsp, 8
     ret
 
+# Allocate memory for the grid and next_grid byte arrays.
+# This function does NOT free memory if an error occurs.
+#
+# Returns:
+# rax   - zero if successful, non-zero otherwise.
+.alloc_grids:
+    push rbx
+    # Stack is already 16-byte aligned.
+
+    # Calculate ceil(grid_size^2 / 8).
+    mov eax, DWORD PTR [rip + grid_size]
+    imul rax, rax
+    add rax, 7
+    shr rax, 3
+
+    mov rbx, rax # Store byte count to allocate.
+
+    # calloc grid
+    mov rdi, rbx
+    mov esi, 1
+    call calloc
+
+    # Check allocation was successful
+    test rax, rax
+    jz .alloc_grids_err
+
+    # Store pointer
+    mov [rip + grid], rax
+
+    # calloc next_grid
+    mov rdi, rbx
+    mov rsi, 1
+    call calloc
+
+    # Check allocation was successful
+    test rax, rax
+    jz .alloc_grids_err
+
+    # Store pointer
+    mov [rip + next_grid], rax
+
+    xor eax, eax # return zero to indicate successful allocation.
+    jmp .alloc_grids_done
+
+.alloc_grids_err:
+    # Print error message.
+    lea rdi, [rip + alloc_err_msg]
+    call puts
+
+    mov eax, EXIT_ALLOC_ERROR # Non-zero exit code to indicate unsuccessful allocation.
+
+.alloc_grids_done:
+    # Stack is already 16-byte aligned.
+    pop rbx
+    ret
+
+
 # Print the current generation's grid.
+#
+# Used Registers:
 # ebx   - column index (x)
 # r12d  - row index (y)
-
 .print_grid:
     push rbx
     push r12
@@ -259,9 +257,8 @@ main:
     dec ebx
 
     # Print a new line for each column
-    lea rdi, [rip + newline]
-    xor eax, eax
-    call printf
+    mov edi, '\n'
+    call putchar
 
     mov r12d, DWORD PTR [rip + grid_size]
 
@@ -277,27 +274,19 @@ main:
     call .get_cell
 
     # Check the cell's value
+    mov edi, '.' # Load the dead cell value.
     test eax, eax
-    jnz .print_grid_alive
-    lea rsi, [rip + dead_cell] # Load the dead cell format value.
-    jmp .print_grid_cell
-
-.print_grid_alive:
-    lea rsi, [rip + alive_cell] # Load the alive cell format value
-
-.print_grid_cell:
-    lea rdi, [rip + cell_fmt] # Load cell format template
-    xor eax, eax
-    call printf
+    mov eax, 'O' # Load scratch register with live cell value since cmove can't load the value directly.
+    cmovnz edi, eax # If the cell is alive, load the alive cell value.
+    call putchar # Print the loaded cell value.
 
     jmp .print_grid_row_loop # Continue row loop
 
 .print_grid_done:
 
     # Print a final new line.
-    lea rdi, [rip + newline]
-    xor eax, eax
-    call printf
+    mov edi, '\n'
+    call putchar
 
     add rsp, 8
     pop r12
