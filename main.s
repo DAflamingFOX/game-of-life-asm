@@ -389,50 +389,48 @@ main:
 
     ret
 
+# Fill the grid with a random pattern.
+#
+# ebx   - Column index (x)
+# r12d  - Row index (y)
 .prefill_grid:
     push rbx
+    push r12
+    sub rsp, 8
 
     mov ebx, DWORD PTR [rip + grid_size]
 
 .prefill_grid_col_loop:
+    # while (ebx > 0)
     test ebx, ebx
-    jz .prefill_grid_done
+    jz .prefill_grid_done # Column loop over, exit loop.
     dec ebx
 
-    mov ecx, DWORD PTR [rip + grid_size]
+    mov r12d, DWORD PTR [rip + grid_size]
 
 .prefill_grid_row_loop:
-    test ecx, ecx
-    jz .prefill_grid_col_loop
-    dec ecx
+    # while (r12d > 0)
+    test r12d, r12d
+    jz .prefill_grid_col_loop # Row loop over, continue column loop.
+    dec r12d
 
-    push rcx
-    sub rsp, 8
-
-    # get a random value in rax
+    # Fill eax with a 'random' value.
     call .xor_shift_random
-    and rax, 1 # rax now 0 or 1
+    and eax, 1 # Reduce eax to 0 or 1.
 
-    add rsp, 8
-    pop rcx
-
+    # Set the current cell (ebx, r12d) to the 'random' value in eax.
     mov edi, ebx
-    mov esi, ecx
-    mov rdx, rax
-
-    push rcx
-    sub rsp, 8
-
+    mov esi, r12d
+    mov edx, eax
     mov rcx, [rip + grid]
     call .set_cell
 
-    add rsp, 8
-    pop rcx
-
-    jmp .prefill_grid_row_loop
+    jmp .prefill_grid_row_loop # Continue row loop.
 
 .prefill_grid_done:
 
+    add rsp, 8
+    pop r12
     pop rbx
     ret
 
