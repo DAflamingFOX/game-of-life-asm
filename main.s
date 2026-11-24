@@ -434,100 +434,79 @@ main:
     pop rbx
     ret
 
+# Compute and update the grid with the next generation.
+#
+# ebx   - column index (x)
+# r12d  - row index (y)
+#
 .compute_generation:
 
-    push rbx # Save rbx since we'll be using it.
+    push rbx
+    push r12
+    sub rsp, 8
 
     mov ebx, DWORD PTR [rip + grid_size]
 
-.compute_generation_count_col:
+.compute_gen_col_loop:
     test ebx, ebx
-    jz .compute_generation_count_done
+    jz .compute_gen_done # Column loop done, exit loop.
     dec ebx
 
-    mov ecx, DWORD PTR [rip + grid_size]
+    mov r12d, DWORD PTR [rip + grid_size]
 
-.compute_generation_count_row:
-    test ecx, ecx
-    jz .compute_generation_count_col
-    dec ecx
+.compute_gen_row_loop:
+    test r12d, r12d
+    jz .compute_gen_col_loop # Row loop done, continue column loop.
+    dec r12d
 
+    # Store the number of alive neighbors for (ebx, r12d) in eax.
     mov edi, ebx
-    mov esi, ecx
-    push rcx
-    sub rsp, 8
+    mov esi, r12d
     call .count_neighbors
-    add rsp, 8
-    pop rcx
 
-    # rax now has (rbx, rcx) neighbors.
-
-    # Apply Conway's GoL rules
-    cmp rax, 3 # 3 neighbors always survives
+    # Apply Conway's GoL rules.
+    cmp eax, 3 # Dead cell with 3 neighbors is born, alive cell with 3 neighbors survives.
     je .compute_gen_cell_alive
 
-    cmp rax, 2 # Anything other than 2 neighbors dies
+    cmp eax, 2 # Less than 2 or more than 3 dies.
     jne .compute_gen_cell_dies
 
-    # Exactly 2 neighbors: retain current cell state
-    push rcx
-    sub rsp, 8
+    # Exactly 2 neighbors will retain its current state
     mov edi, ebx
-    mov esi, ecx
-    call .get_cell
-    add rsp, 8
-    pop rcx
-
-    # Set cell to the value it already is
-    push rcx
-    sub rsp, 8
-    mov edi, ebx
-    mov esi, ecx
-    mov edx, eax # Move current cell value to the set value.
-    mov rcx, [rip + next_grid]
-    call .set_cell
-    add rsp, 8
-    pop rcx
-
-    jmp .compute_generation_count_row
+    mov esi, r12d
+    call .get_cell # eax now (ebx, r12d) cell state, not neighbor count.
+    mov edx, eax # Set the next gen's cell value to this gen's.
+    jmp .compute_gen_set_cell
 
 .compute_gen_cell_alive:
-
-    mov edi, ebx
-    mov esi, ecx
-    mov rdx, 1
-    push rcx
-    sub rsp, 8
-    mov rcx, [rip + next_grid]
-    call .set_cell
-    add rsp, 8
-    pop rcx
-
-    jmp .compute_generation_count_row
+    # Set next gen's cell to be alive
+    mov edx, 1
+    jmp .compute_gen_set_cell # Continue row loop.
 
 .compute_gen_cell_dies:
+    # Set next gen's cell to be dead.
+    xor edx, edx
+    jmp .compute_gen_set_cell # Continue row loop.
 
+.compute_gen_set_cell:
+    # Actually set the cell for next gen
     mov edi, ebx
-    mov esi, ecx
-    mov rdx, 0
-    push rcx
-    sub rsp, 8
+    mov esi, r12d
+    # edx is set by the above conditions.
     mov rcx, [rip + next_grid]
     call .set_cell
-    add rsp, 8
-    pop rcx
+    jmp .compute_gen_row_loop # Continue row loop.
 
-    jmp .compute_generation_count_row
-
-.compute_generation_count_done:
-
-    # Swap next_grid in for grid now that it's computed.
+.compute_gen_done:
+    # Now that the next generation is computed, swap the grids (i.e. swap their pointers).
     mov rax, [rip + grid]
     mov rdx, [rip + next_grid]
 
     mov [rip + grid], rdx
     mov [rip + next_grid], rax
 
+    add rsp, 8
+    pop r12
     pop rbx
     ret
 
