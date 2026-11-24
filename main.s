@@ -241,60 +241,66 @@ main:
     pop rbp
     ret
 
+# Print the current generation's grid.
+# ebx   - column index (x)
+# r12d  - row index (y)
+
 .print_grid:
     push rbx
+    push r12
+    sub rsp, 8
 
     mov ebx, DWORD PTR [rip + grid_size]
 
 .print_grid_col_loop:
+    # while (ebx > 0)
     test ebx, ebx
-    jz .print_grid_done
+    jz .print_grid_done # Column loop over, exit loop.
     dec ebx
 
+    # Print a new line for each column
     lea rdi, [rip + newline]
     xor eax, eax
     call printf
 
-    mov ecx, DWORD PTR [rip + grid_size]
+    mov r12d, DWORD PTR [rip + grid_size]
 
 .print_grid_row_loop:
-    test ecx, ecx
-    jz .print_grid_col_loop
-    dec ecx
-
-    push rcx
-    sub rsp, 8
+    # while (r12d > 0)
+    test r12d, r12d
+    jz .print_grid_col_loop # Row loop over, continue column loop.
+    dec r12d
 
     # Get the cell value
     mov edi, ebx
-    mov esi, ecx
+    mov esi, r12d
     call .get_cell
 
-
+    # Check the cell's value
     test eax, eax
     jnz .print_grid_alive
-    lea rsi, [rip + dead_cell]
+    lea rsi, [rip + dead_cell] # Load the dead cell format value.
     jmp .print_grid_cell
 
 .print_grid_alive:
-    lea rsi, [rip + alive_cell]
+    lea rsi, [rip + alive_cell] # Load the alive cell format value
 
 .print_grid_cell:
-    lea rdi, [rip + cell_fmt]
+    lea rdi, [rip + cell_fmt] # Load cell format template
+    xor eax, eax
+    call printf
+
+    jmp .print_grid_row_loop # Continue row loop
+
+.print_grid_done:
+
+    # Print a final new line.
+    lea rdi, [rip + newline]
     xor eax, eax
     call printf
 
     add rsp, 8
-    pop rcx
-
-    jmp .print_grid_row_loop
-
-.print_grid_done:
-
-    lea rdi, [rip + newline]
-    xor eax, eax
-    call printf
-
+    pop r12
     pop rbx
     ret
 
