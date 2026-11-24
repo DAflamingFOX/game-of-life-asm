@@ -1,0 +1,612 @@
+
+# Tell GCC we're using intel syntax
+.intel_syntax noprefix
+
+# Read-Only data for strings
+.section .rodata
+    intro:              .asciz  "Conway's Game of Life!"
+    grid_size_prompt:   .asciz  "Grid size:"
+    generations_prompt: .asciz  "Number of generations:"
+    seed_prompt:        .asciz  "Random seed:"
+    input_fmt:          .asciz  "%d"
+    invalid_inp_msg:    .asciz  "Invalid input, please try again."
+    alloc_err_msg:      .asciz  "Memory allocation failed."
+    generation_header:  .asciz  "\nGeneration %d:"
+    alive_cell:         .asciz  "O"
+    dead_cell:          .asciz  "."
+    newline:            .asciz  "\n"
+    cell_fmt:           .asciz  "%s"
+
+# zero-initialized variables
+.section .bss
+    grid_size:
+        .skip   4
+    generations:
+        .skip   4
+    seed:
+        .skip   4
+    grid:
+        .skip   8
+    next_grid:
+        .skip   8
+
+.section .text
+.global main
+
+main:
+    push rbp
+    push rbx
+    sub rsp, 8
+
+    # Print the intro
+    lea rdi, [rip + intro]
+    call puts
+
+    xor rax, rax
+    call .prompt_inputs
+    test eax, eax
+    jnz .cleanup
+
+    call .alloc_grids
+    # Check return value
+    test eax, eax
+    jnz .alloc_error
+
+    call .prefill_grid
+
+    xor ebx, ebx
+
+.main_loop:
+
+    lea rdi, [rip + generation_header]
+    mov esi, ebx
+    xor rax, rax
+    call printf
+
+    call .print_grid
+
+    call .compute_generation
+
+    inc ebx
+    cmp ebx, DWORD PTR [rip + generations]
+    jne .main_loop
+
+    jmp .cleanup # Exit cleanly
+
+.prompt_inputs:
+    push rbp
+
+    # Print grid size prompt
+    lea rdi, [rip + grid_size_prompt]
+    call puts
+
+    # Read the grid size from stdin
+    lea rdi, [rip + input_fmt]
+    lea rsi, [rip + grid_size]
+    xor rax, rax
+    call scanf
+
+    # Check whether scanf successfully read one integer
+    cmp rax, 1
+    jne .input_error
+
+    # Reject 0 or negative size
+    mov eax, DWORD PTR [rip + grid_size]
+    test eax, eax
+    jle .input_error
+
+    # Print generations prompt
+    lea rdi, [rip + generations_prompt]
+    call puts
+
+    # Read generations from stdin
+    lea rdi, [rip + input_fmt]
+    lea rsi, [rip + generations]
+    xor rax, rax
+    call scanf
+
+    # Check whether scanf successfully read one integer
+    cmp rax, 1
+    jne .input_error
+
+    # Reject 0 or negative generations
+    mov eax, DWORD PTR [rip + generations]
+    test eax, eax
+    jle .input_error
+
+    # Print seed prompt
+    lea rdi, [rip + seed_prompt]
+    call puts
+
+    # Read seed from stdin
+    lea rdi, [rip + input_fmt]
+    lea rsi, [rip + seed]
+    xor rax, rax
+    call scanf
+
+    # Check whether scanf successfully read one integer
+    cmp rax, 1
+    jne .input_error
+
+    # Make sure seed isn't 0
+    mov eax, DWORD PTR [rip + seed]
+    test eax, eax
+    jz .input_error
+
+    pop rbp
+    xor rax, rax
+    ret
+
+.alloc_grids:
+
+    push rbx # Save rbx since it's callee-saved
+
+    mov eax, DWORD PTR [rip + grid_size] # Retreive grid_size from memory
+    mul rax # multiply rax by itself since we're using a square grid
+    mov rcx, rax # Copy the value to rcx
+    shr rax, 3 # Divide by 8
+    and rcx, 7 # Check rcx for a remainder
+    jz .grid_size_ready # There was no remainder
+    inc rax # Round up because of a remainder
+
+.grid_size_ready:
+
+    mov rbx, rax # Store allocated byte count
+
+    # calloc grid
+    # calloc(num_bytes, 1)
+    mov rdi, rbx
+    mov rsi, 1
+    call calloc
+
+    # Check allocation was successful
+    test rax, rax
+    jz .alloc_failed
+
+    # Store pointer to allocation
+    mov [rip + grid], rax
+
+    # calloc next_grid
+    # calloc(num_bytes, 1)
+    mov rdi, rbx
+    mov rsi, 1
+    call calloc
+
+    # Check allocation was successful
+    test rax, rax
+    jz .alloc_failed
+
+    # Store pointer to allocation
+    mov [rip + next_grid], rax
+
+    # return 0 since both allocations succeeded.
+    xor rax, rax
+    jmp .alloc_done
+
+.alloc_failed:
+
+    # Free any allocation that succeded
+    mov rdi, [rip + grid]
+    call free
+
+    mov rdi, [rip + next_grid]
+    call free
+
+    # Clear pointers
+    mov QWORD PTR [rip + grid], 0
+    mov QWORD PTR [rip + next_grid], 0
+
+    mov eax, 1
+
+.alloc_done:
+    # Restore rbx
+    pop rbx
+    ret
+
+.cleanup:
+
+    # Free dynamically allocated memory
+
+    # free grid
+    mov rdi, [rip + grid]
+    call free
+
+    # free next_grid
+    mov rdi, [rip + next_grid]
+    call free
+
+    xor eax, eax
+    add rsp, 8
+    pop rbx
+    pop rbp
+    ret
+
+.alloc_error:
+    lea rdi, [rip + alloc_err_msg]
+    call puts
+
+    mov eax, 1
+
+    add rsp, 8
+    pop rbx
+    pop rbp
+    ret
+
+.input_error:
+
+    lea rdi, [rip + invalid_inp_msg]
+    call puts
+
+    mov eax, 1
+    pop rbp
+    ret
+
+.print_grid:
+    push rbx
+
+    mov ebx, DWORD PTR [rip + grid_size]
+
+.print_grid_col_loop:
+    test ebx, ebx
+    jz .print_grid_done
+    dec ebx
+
+    lea rdi, [rip + newline]
+    xor eax, eax
+    call printf
+
+    mov ecx, DWORD PTR [rip + grid_size]
+
+.print_grid_row_loop:
+    test ecx, ecx
+    jz .print_grid_col_loop
+    dec ecx
+
+    push rcx
+    sub rsp, 8
+
+    # Get the cell value
+    mov edi, ebx
+    mov esi, ecx
+    call .get_cell
+
+
+    test eax, eax
+    jnz .print_grid_alive
+    lea rsi, [rip + dead_cell]
+    jmp .print_grid_cell
+
+.print_grid_alive:
+    lea rsi, [rip + alive_cell]
+
+.print_grid_cell:
+    lea rdi, [rip + cell_fmt]
+    xor eax, eax
+    call printf
+
+    add rsp, 8
+    pop rcx
+
+    jmp .print_grid_row_loop
+
+.print_grid_done:
+
+    lea rdi, [rip + newline]
+    xor eax, eax
+    call printf
+
+    pop rbx
+    ret
+
+
+.get_cell:
+    # rdi - column (x)
+    # rsi - row (y)
+    # rax - return value (0 or 1)
+
+    mov eax, DWORD PTR [rip + grid_size]
+    imul rax, rsi
+    add rax, rdi
+
+    # Calculate byte index and bit offset
+    mov rcx, rax
+    shr rax, 3
+    and ecx, 7
+
+    # Read byte
+    mov rdx, [rip + grid]
+    movzx eax, BYTE PTR [rdx + rax]
+
+    # Extract bit
+    bt eax, ecx
+    setc al
+    movzx eax, al
+
+    ret
+
+.set_cell:
+    # rdi - column (x)
+    # rsi - row (y)
+    # rdx - value (0 or 1)
+    # rcx - destination grid pointer
+
+    mov r8, rcx
+
+    mov eax, DWORD PTR [rip + grid_size]
+    imul rax, rsi
+    add rax, rdi
+
+    # Calculate byte index and bit offset
+    mov rcx, rax
+    shr rax, 3
+    and ecx, 7
+
+    # Create bit mask
+    mov r9d, 1
+    shl r9d, cl
+
+    # Check desired value
+    test edx, edx
+    jz .set_cell_dead
+
+    # Set bit to 1
+    or BYTE PTR [r8 + rax], r9b
+    ret
+
+.set_cell_dead:
+    # Invert mask and clear bit
+    not r9b
+    and BYTE PTR [r8 + rax], r9b
+    ret
+
+
+.xor_shift_random:
+    # rax - return
+
+    # load static random value
+    mov eax, [rip + seed]
+
+    mov ecx, eax
+    shl ecx, 13
+    xor eax, ecx
+
+    mov ecx, eax
+    shr ecx, 17
+    xor eax, ecx
+
+    mov ecx, eax
+    shl ecx, 5
+    xor eax, ecx
+
+    # Save state for next call.
+    mov [rip + seed], eax
+
+    ret
+
+.prefill_grid:
+    push rbx
+
+    mov ebx, DWORD PTR [rip + grid_size]
+
+.prefill_grid_col_loop:
+    test ebx, ebx
+    jz .prefill_grid_done
+    dec ebx
+
+    mov ecx, DWORD PTR [rip + grid_size]
+
+.prefill_grid_row_loop:
+    test ecx, ecx
+    jz .prefill_grid_col_loop
+    dec ecx
+
+    push rcx
+    sub rsp, 8
+
+    # get a random value in rax
+    call .xor_shift_random
+    and rax, 1 # rax now 0 or 1
+
+    add rsp, 8
+    pop rcx
+
+    mov edi, ebx
+    mov esi, ecx
+    mov rdx, rax
+
+    push rcx
+    sub rsp, 8
+
+    mov rcx, [rip + grid]
+    call .set_cell
+
+    add rsp, 8
+    pop rcx
+
+    jmp .prefill_grid_row_loop
+
+.prefill_grid_done:
+
+    pop rbx
+    ret
+
+.compute_generation:
+
+    push rbx # Save rbx since we'll be using it.
+
+    mov ebx, DWORD PTR [rip + grid_size]
+
+.compute_generation_count_col:
+    test ebx, ebx
+    jz .compute_generation_count_done
+    dec ebx
+
+    mov ecx, DWORD PTR [rip + grid_size]
+
+.compute_generation_count_row:
+    test ecx, ecx
+    jz .compute_generation_count_col
+    dec ecx
+
+    mov edi, ebx
+    mov esi, ecx
+    push rcx
+    sub rsp, 8
+    call .count_neighbors
+    add rsp, 8
+    pop rcx
+
+    # rax now has (rbx, rcx) neighbors.
+
+    # Apply Conway's GoL rules
+    cmp rax, 3 # 3 neighbors always survives
+    je .compute_gen_cell_alive
+
+    cmp rax, 2 # Anything other than 2 neighbors dies
+    jne .compute_gen_cell_dies
+
+    # Exactly 2 neighbors: retain current cell state
+    push rcx
+    sub rsp, 8
+    mov edi, ebx
+    mov esi, ecx
+    call .get_cell
+    add rsp, 8
+    pop rcx
+
+    # Set cell to the value it already is
+    push rcx
+    sub rsp, 8
+    mov edi, ebx
+    mov esi, ecx
+    mov edx, eax # Move current cell value to the set value.
+    mov rcx, [rip + next_grid]
+    call .set_cell
+    add rsp, 8
+    pop rcx
+
+    jmp .compute_generation_count_row
+
+.compute_gen_cell_alive:
+
+    mov edi, ebx
+    mov esi, ecx
+    mov rdx, 1
+    push rcx
+    sub rsp, 8
+    mov rcx, [rip + next_grid]
+    call .set_cell
+    add rsp, 8
+    pop rcx
+
+    jmp .compute_generation_count_row
+
+.compute_gen_cell_dies:
+
+    mov edi, ebx
+    mov esi, ecx
+    mov rdx, 0
+    push rcx
+    sub rsp, 8
+    mov rcx, [rip + next_grid]
+    call .set_cell
+    add rsp, 8
+    pop rcx
+
+    jmp .compute_generation_count_row
+
+.compute_generation_count_done:
+
+    # Swap next_grid in for grid now that it's computed.
+    mov rax, [rip + grid]
+    mov rdx, [rip + next_grid]
+
+    mov [rip + grid], rdx
+    mov [rip + next_grid], rax
+
+    pop rbx
+    ret
+
+
+.count_neighbors:
+    # rdi - column (x)
+    # rsi - row (y)
+    # rax - return
+
+    push rbx # Save rbx since we'll be using it
+
+    xor r10, r10 # Stores neighbor count.
+    mov rbx, 2 # set to 2 since we dec before using.
+
+.count_neigh_col:
+    cmp rbx, -1
+    je .count_neigh_done
+    dec rbx
+
+    mov rcx, 2 # Same reason as above
+
+.count_neigh_row:
+    cmp rcx, -1
+    je .count_neigh_col
+    dec rcx
+
+    # Preserve original coordinates
+    push rdi
+    push rsi
+
+    # Skip the center (0, 0)
+    test rbx, rbx
+    jnz .count_neigh_check
+    test rcx, rcx
+    jz .count_neigh_post_get
+
+.count_neigh_check:
+    # Get absolute (x, y)
+    add rdi, rbx
+    add rsi, rcx
+
+    # Check bounds on rdi and rsi.
+
+    # x < 0
+    cmp rdi, 0
+    jl .count_neigh_post_get
+
+    # y < 0
+    cmp rsi, 0
+    jl .count_neigh_post_get
+
+    # Load grid_size for comparisons
+    mov eax, DWORD PTR [rip + grid_size]
+
+    # x >= grid_size
+    cmp rdi, rax
+    jge .count_neigh_post_get
+
+    # y >= grid_size
+    cmp rsi, rax
+    jge .count_neigh_post_get
+
+    # Preserve inner counter & align stack.
+    push rcx
+    sub rsp, 8
+
+    call .get_cell
+    add r10, rax
+
+    add rsp, 8
+    pop rcx
+
+.count_neigh_post_get:
+    pop rsi
+    pop rdi
+
+    jmp .count_neigh_row
+
+.count_neigh_done:
+
+    mov rax, r10
+
+    pop rbx
+    ret
+
+
