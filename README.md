@@ -4,6 +4,12 @@ This repository is an implementation of [Conway's Game of Life](https://en.wikip
 
 This is written to compile with `gcc`.
 
+## References
+
+https://math.hws.edu/eck/cs220/f22/registers.html
+
+https://www.felixcloutier.com/x86/
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
