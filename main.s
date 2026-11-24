@@ -510,86 +510,91 @@ main:
     pop rbx
     ret
 
-
+# Count the number of alive neighbors for a given cell
+#
+# Parameters:
+# edi   - column index (x)
+# esi   - row index (y)
+#
+# Used Registers:
+# ebx   - center column index (x)
+# r12d  - center row index (y)
+# r13d  - neighbor x-offset
+# r14d  - neighbor y-offset
+# r15d  - alive neighbor count
+#
+# Return:
+# eax   - alive neighbor count
 .count_neighbors:
-    # rdi - column (x)
-    # rsi - row (y)
-    # rax - return
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    # Stack is already 16-byte aligned.
 
-    push rbx # Save rbx since we'll be using it
+    # Preserve center coordinates
+    mov ebx, edi
+    mov r12d, esi
 
-    xor r10, r10 # Stores neighbor count.
-    mov rbx, 2 # set to 2 since we dec before using.
+    xor r15d, r15d # Clear neighbor count.
+
+    mov r13d, 2 # Set to 2 since it is decremented before using.
 
 .count_neigh_col:
-    cmp rbx, -1
-    je .count_neigh_done
-    dec rbx
+    # while(r13d > -1)
+    cmp r13d, -1
+    je .count_neigh_done # Column loop done, exit loop.
+    dec r13d
 
-    mov rcx, 2 # Same reason as above
+    mov r14d, 2 # Set to 2 since it is decremented before using.
 
 .count_neigh_row:
-    cmp rcx, -1
-    je .count_neigh_col
-    dec rcx
-
-    # Preserve original coordinates
-    push rdi
-    push rsi
+    # while (r14d > -1)
+    cmp r14d, -1
+    je .count_neigh_col # Row loop done, continue column loop.
+    dec r14d
 
     # Skip the center (0, 0)
-    test rbx, rbx
-    jnz .count_neigh_check
-    test rcx, rcx
-    jz .count_neigh_post_get
+    mov eax, r13d # copy x-offset to scratch register
+    or eax, r14d # or x-offset with y-offset
+    jz .count_neigh_row # if both x-offset and y-offset are 0, then continue row loop.
 
-.count_neigh_check:
-    # Get absolute (x, y)
-    add rdi, rbx
-    add rsi, rcx
+    # Prepare (edi, esi) as target (x, y) coordinate.
+    # Use lea as a combined mov + add
+    lea edi, [rbx + r13]
+    lea esi, [r12 + r14]
 
-    # Check bounds on rdi and rsi.
-
-    # x < 0
-    cmp rdi, 0
-    jl .count_neigh_post_get
-
-    # y < 0
-    cmp rsi, 0
-    jl .count_neigh_post_get
+    # Check the bounds on target coordinate.
 
     # Load grid_size for comparisons
     mov eax, DWORD PTR [rip + grid_size]
 
-    # x >= grid_size
-    cmp rdi, rax
-    jge .count_neigh_post_get
+    # jae - jump above or equal
+    # since negative would be a very large unsigned, it will be above grid_size.
 
-    # y >= grid_size
-    cmp rsi, rax
-    jge .count_neigh_post_get
+    # x < 0 || x >= grid_size
+    cmp edi, eax
+    jae .count_neigh_row # Target coordinate OOB, continue row loop.
 
-    # Preserve inner counter & align stack.
-    push rcx
-    sub rsp, 8
+    # y < 0 || y >= grid_size
+    cmp esi, eax
+    jae .count_neigh_row # Target coordinate OOB, continue row loop.
 
+    # Target cell is valid, retrieve it's value.
     call .get_cell
-    add r10, rax
+    add r15d, eax # Add neighbor value to count.
 
-    add rsp, 8
-    pop rcx
-
-.count_neigh_post_get:
-    pop rsi
-    pop rdi
-
-    jmp .count_neigh_row
+    jmp .count_neigh_row # Continue row loop.
 
 .count_neigh_done:
+    # Store the total neighbor count in the accumulator for return value.
+    mov eax, r15d
 
-    mov rax, r10
-
+    # Stack is already 16-byte aligned.
+    pop r15
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     ret
-
-
