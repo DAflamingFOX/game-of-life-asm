@@ -1,0 +1,3 @@
+.equ EXIT_SUCCESS,     0
+.equ EXIT_INPUT_ERROR, 1
+.equ EXIT_ALLOC_ERROR, 2
