@@ -1,6 +1,6 @@
 # Game of Life
 
-This repository is an implementation of [Conway's Game of Life](https://en.wikipedia.org/wiki/Conway%27s_Game_of_Life) writting in x86-64 assembly.
+This repository is an implementation of [Conway's Game of Life](https://en.wikipedia.org/wiki/Conway%27s_Game_of_Life) written in x86-64 assembly.
 
 This project is written for linux x86_64 platforms, and is intended to work with `gcc` version 16.2.1 and `make` version 4.4.1. Other platforms and assembler / linker versions may work.
 
